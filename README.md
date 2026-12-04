@@ -49,4 +49,12 @@ curl http://127.0.0.1:8181/_lyrebird/health
 curl http://127.0.0.1:8181/_lyrebird/audit
 ```
 
+Run the end-to-end fixture demo with the real `gh` and `git` binaries:
+
+```sh
+GO=/path/to/go ./scripts/demo-gh-fixture.sh
+```
+
+The demo starts a local fake GitHub upstream, runs the Lyrebird proxy, installs a `gh` wrapper, proves `gh api user` works through HTTPS `CONNECT`, and proves git-over-HTTPS gets only a placeholder from `gh auth git-credential` while the proxy injects the server-held token upstream.
+
 The current proxy is a development prototype used to validate the credential binding model. It can intercept HTTPS with a generated local CA, but production still needs remote deployment, client authentication, encrypted durable storage, rules, approval, stronger isolation, and deeper runtime trust-store hardening so real credentials never enter the tool-running machine.
