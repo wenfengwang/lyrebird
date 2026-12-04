@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -19,6 +20,7 @@ import (
 	"github.com/wenfengwang/lyrebird/internal/client"
 	"github.com/wenfengwang/lyrebird/internal/definition"
 	"github.com/wenfengwang/lyrebird/internal/proxy"
+	"github.com/wenfengwang/lyrebird/internal/routeb"
 	"github.com/wenfengwang/lyrebird/internal/store"
 )
 
@@ -37,6 +39,8 @@ func main() {
 		login(os.Args[2:])
 	case "install":
 		install(os.Args[2:])
+	case "exec":
+		execRoute(os.Args[2:])
 	case "serve":
 		serve(os.Args[2:])
 	default:
@@ -213,6 +217,36 @@ func install(args []string) {
 	fmt.Fprintf(os.Stderr, "put %s before the real tool directory in PATH\n", *binDir)
 }
 
+func execRoute(args []string) {
+	fs := flag.NewFlagSet("exec", flag.ExitOnError)
+	fs.Usage = func() {
+		fmt.Fprintln(os.Stderr, "usage: lyre exec <tool> -- <command> [args...]")
+	}
+	toolName, rest := splitToolArg(args)
+	_ = fs.Parse(rest)
+	if toolName == "" || fs.NArg() == 0 {
+		fs.Usage()
+		os.Exit(2)
+	}
+	argv := fs.Args()
+	if len(argv) > 0 && argv[0] == "--" {
+		argv = argv[1:]
+	}
+	if len(argv) == 0 {
+		fs.Usage()
+		os.Exit(2)
+	}
+	result, err := (&routeb.Runner{Audit: audit.NewLog()}).Run(context.Background(), definition.MustGet(toolName), argv...)
+	_, _ = os.Stdout.Write(result.Stdout)
+	_, _ = os.Stderr.Write(result.Stderr)
+	if err != nil {
+		if result.ExitCode != 0 {
+			os.Exit(result.ExitCode)
+		}
+		log.Fatal(err)
+	}
+}
+
 func serve(args []string) {
 	var tokens repeatedFlag
 	var awsKeys repeatedFlag
@@ -342,6 +376,7 @@ commands:
   env <tool>           print placeholder env exports for a tool wrapper
   login <tool>          store a tool credential on the Lyrebird server
   install <tool>        install a local wrapper for a real CLI binary
+  exec <tool> -- ...    run an allowlisted Route B command
   serve [flags]        run the Route A HTTP proxy prototype`)
 }
 
@@ -426,6 +461,7 @@ func wrapperScript(tool definition.Tool, real, proxyURL, caPath string) string {
 	fmt.Fprintf(&b, "export CURL_CA_BUNDLE=%s\n", shellQuote(caPath))
 	fmt.Fprintf(&b, "export REQUESTS_CA_BUNDLE=%s\n", shellQuote(caPath))
 	fmt.Fprintf(&b, "export NODE_EXTRA_CA_CERTS=%s\n", shellQuote(caPath))
+	fmt.Fprintf(&b, "export AWS_CA_BUNDLE=%s\n", shellQuote(caPath))
 	b.WriteString("export NODE_USE_ENV_PROXY=1\n")
 	fmt.Fprintf(&b, "exec %s \"$@\"\n", shellQuote(real))
 	return b.String()

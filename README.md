@@ -63,4 +63,12 @@ make demo-gh
 
 The demo starts a local fake GitHub upstream, runs the Lyrebird proxy, installs a `gh` wrapper, proves `gh api user` works through HTTPS `CONNECT`, and proves git-over-HTTPS gets only a placeholder from `gh auth git-credential` while the proxy injects the server-held token upstream.
 
+Run the broader path demo:
+
+```sh
+make demo-paths
+```
+
+That demo drives custom headers, multiple headers, AWS SigV4 re-signing with the real `aws` CLI, and Route B execution against fixtures.
+
 The current proxy is a development prototype used to validate the credential binding model. It can intercept HTTPS with a generated local CA, but production still needs remote deployment, client authentication, encrypted durable storage, rules, approval, stronger isolation, and deeper runtime trust-store hardening so real credentials never enter the tool-running machine.

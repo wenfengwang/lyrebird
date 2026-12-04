@@ -15,15 +15,25 @@ import (
 )
 
 type GitHub struct {
-	Token  string
-	Server *httptest.Server
+	Token        string
+	AnthropicKey string
+	DatadogAPI   string
+	DatadogApp   string
+	AWSAccessKey string
+	Server       *httptest.Server
 }
 
 func NewGitHub(token string) *GitHub {
 	if token == "" {
 		token = "ghp_real_fixture"
 	}
-	f := &GitHub{Token: token}
+	f := &GitHub{
+		Token:        token,
+		AnthropicKey: "sk-ant-real-fixture",
+		DatadogAPI:   "dd-api-real-fixture",
+		DatadogApp:   "dd-app-real-fixture",
+		AWSAccessKey: "AKIALYREBIRDFIXTURE",
+	}
 	f.Server = httptest.NewTLSServer(http.HandlerFunc(f.serve))
 	return f
 }
@@ -80,6 +90,26 @@ func (f *GitHub) serve(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		f.serveGit(w, r)
+	case "api.anthropic.com":
+		if r.Header.Get("x-api-key") != f.AnthropicKey {
+			http.Error(w, "bad anthropic key", http.StatusUnauthorized)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]string{"ok": "anthropic"})
+	case "api.datadoghq.com":
+		if r.Header.Get("DD-API-KEY") != f.DatadogAPI || r.Header.Get("DD-APPLICATION-KEY") != f.DatadogApp {
+			http.Error(w, "bad datadog keys", http.StatusUnauthorized)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]bool{"valid": true})
+	case "s3.amazonaws.com":
+		auth := r.Header.Get("Authorization")
+		if !strings.Contains(auth, "Credential="+f.AWSAccessKey+"/") {
+			http.Error(w, "bad aws signature "+auth, http.StatusUnauthorized)
+			return
+		}
+		w.Header().Set("Content-Type", "application/xml")
+		_, _ = io.WriteString(w, `<?xml version="1.0" encoding="UTF-8"?><ListAllMyBucketsResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/"><Owner><ID>fixture</ID><DisplayName>fixture</DisplayName></Owner><Buckets></Buckets></ListAllMyBucketsResult>`)
 	default:
 		http.Error(w, "unexpected fixture host "+r.Host, http.StatusBadGateway)
 	}

@@ -88,7 +88,7 @@ func Builtins() map[string]Tool {
 			Name:  "psql",
 			Route: RouteExec,
 			Exec: &Exec{
-				AllowedCommands: []string{"psql-fixture"},
+				AllowedCommands: []string{"psql", "psql-fixture"},
 			},
 		},
 	}

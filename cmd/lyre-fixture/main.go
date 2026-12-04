@@ -29,6 +29,13 @@ func main() {
 
 	secrets := store.NewMemory()
 	secrets.PutToken("github_token", *token)
+	secrets.PutToken("anthropic_api_key", gh.AnthropicKey)
+	secrets.PutToken("datadog_api_key", gh.DatadogAPI)
+	secrets.PutToken("datadog_app_key", gh.DatadogApp)
+	secrets.PutAWS("aws_default", store.AWSCredential{
+		AccessKeyID:     gh.AWSAccessKey,
+		SecretAccessKey: "aws-real-secret-fixture",
+	})
 	authority, err := cert.OpenAuthority(client.CAPath(), client.CAKeyPath())
 	if err != nil {
 		log.Fatal(err)
@@ -38,13 +45,19 @@ func main() {
 		log.Fatal(err)
 	}
 	handler := &proxy.Handler{
-		Tools:     []definition.Tool{definition.MustGet("gh")},
+		Tools: []definition.Tool{
+			definition.MustGet("gh"),
+			definition.MustGet("anthropic"),
+			definition.MustGet("datadog"),
+			definition.MustGet("aws"),
+		},
 		Store:     secrets,
 		Audit:     audit.NewLog(),
 		CA:        authority,
 		Transport: gh.Transport(),
 		Resolve: func(host string) (*url.URL, bool) {
-			if host == "api.github.com" || host == "github.com" {
+			switch host {
+			case "api.github.com", "github.com", "api.anthropic.com", "api.datadoghq.com", "s3.amazonaws.com":
 				return upstream, true
 			}
 			return nil, false
