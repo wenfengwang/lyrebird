@@ -146,8 +146,8 @@ Lyrebird is a separate product, usable by any agent platform or person. Paddock 
 ## 9. Open questions
 
 1. The first set of supported tools, and the first first-party CLIs. The research gives candidates:
-   - `research/cli-survey.md`: about 55 credentialed CLIs, how each authenticates, and a first set for Route A (gh with git over HTTPS, stripe, vercel, supabase, wrangler).
-   - `research/homebrew-and-first-party.md`: the 143 credentialed CLIs with at least 10,000 Homebrew installs a year, and first-party candidates (wave 1: Slack, Microsoft 365, Linear, Zendesk, ClickUp, Mailchimp).
+   - `docs/research/cli-survey.md`: about 55 credentialed CLIs, how each authenticates, and a first set for Route A (gh with git over HTTPS, stripe, vercel, supabase, wrangler).
+   - `docs/research/homebrew-and-first-party.md`: the 143 credentialed CLIs with at least 10,000 Homebrew installs a year, and first-party candidates (wave 1: Slack, Microsoft 365, Linear, Zendesk, ClickUp, Mailchimp).
    - AI coding agents (codex, claude-code, opencode, gemini-cli) are now the largest group of credentialed CLIs on Homebrew; most log in with OAuth and refresh tokens, so the server must mint their tokens.
 2. Whether Route B, Route A with re-signing, or both serve `aws`.
 3. Login methods in the first version: API keys only, or OAuth too.
