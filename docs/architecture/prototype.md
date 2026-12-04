@@ -58,6 +58,16 @@ The proxy exposes local development endpoints:
 - `/_lyrebird/health`
 - `/_lyrebird/audit`
 
+## Proxy session
+
+The wrapper proxy URL includes a generated session credential as userinfo:
+
+```text
+http://lyre:<session>@127.0.0.1:8181
+```
+
+Most HTTP clients turn that into `Proxy-Authorization: Basic ...`. The proxy also accepts `Proxy-Authorization: Bearer <session>`. This is not a replacement for production client authentication, but it prevents an unauthenticated local process from using a running development proxy by accident.
+
 ## What is not implemented yet
 
 The prototype does not yet claim production security:
@@ -65,7 +75,7 @@ The prototype does not yet claim production security:
 - Full runtime trust-store setup for Go, Node, Python, git, curl, Java, and Rust across platforms.
 - Remote deployment of the proxy away from the tool-running machine.
 - Durable encrypted credential storage.
-- Authentication from client wrappers to the Lyrebird server.
+- Production authentication from client wrappers to the Lyrebird server.
 - Rules and human approval.
 - Package installation and wrapper generation.
 - File relay, PTY relay, and sandbox isolation for Route B.

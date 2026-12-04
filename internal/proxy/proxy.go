@@ -3,6 +3,7 @@ package proxy
 import (
 	"bufio"
 	"crypto/tls"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -33,15 +34,29 @@ type Handler struct {
 	Transport http.RoundTripper
 	Resolve   TargetResolver
 	CA        *cert.Authority
+	Session   string
 }
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if r.Method == http.MethodConnect {
-		h.serveConnect(w, r)
-		return
-	}
 	if strings.HasPrefix(r.URL.Path, "/_lyrebird/") {
 		h.serveManagement(w, r)
+		return
+	}
+	if !h.authorized(r) {
+		w.Header().Set("Proxy-Authenticate", "Bearer")
+		http.Error(w, "lyrebird: proxy authentication required", http.StatusProxyAuthRequired)
+		h.record(audit.Event{
+			Route:    string(definition.RouteProxy),
+			Method:   r.Method,
+			Host:     hostFor(r),
+			Path:     pathForAudit(r),
+			Decision: "deny",
+			Error:    "proxy authentication required",
+		})
+		return
+	}
+	if r.Method == http.MethodConnect {
+		h.serveConnect(w, r)
 		return
 	}
 	tool, bindings, host := h.match(r)
@@ -140,6 +155,21 @@ func (h *Handler) serveManagement(w http.ResponseWriter, r *http.Request) {
 	default:
 		http.NotFound(w, r)
 	}
+}
+
+func (h *Handler) authorized(r *http.Request) bool {
+	if h.Session == "" {
+		return true
+	}
+	header := r.Header.Get("Proxy-Authorization")
+	if strings.HasPrefix(header, "Bearer ") && strings.TrimPrefix(header, "Bearer ") == h.Session {
+		return true
+	}
+	username, password, ok := parseBasicProxyAuth(header)
+	if ok && username == "lyre" && password == h.Session {
+		return true
+	}
+	return false
 }
 
 func (h *Handler) serveConnect(w http.ResponseWriter, r *http.Request) {
@@ -354,6 +384,18 @@ func renderSecret(template, secret string) string {
 		return secret
 	}
 	return strings.ReplaceAll(template, "{{secret}}", secret)
+}
+
+func parseBasicProxyAuth(header string) (string, string, bool) {
+	if !strings.HasPrefix(header, "Basic ") {
+		return "", "", false
+	}
+	decoded, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(header, "Basic "))
+	if err != nil {
+		return "", "", false
+	}
+	username, password, ok := strings.Cut(string(decoded), ":")
+	return username, password, ok
 }
 
 func copyHeader(dst, src http.Header) {

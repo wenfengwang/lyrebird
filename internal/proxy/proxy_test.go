@@ -223,6 +223,63 @@ func TestConnectMITMInjectsCredentials(t *testing.T) {
 	}
 }
 
+func TestProxyRequiresSessionWhenConfigured(t *testing.T) {
+	secrets := store.NewMemory()
+	secrets.PutToken("github_token", "ghp_real")
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requireHeader(t, r, "Authorization", "token ghp_real")
+		fmt.Fprint(w, "ok")
+	}))
+	defer upstream.Close()
+	upstreamURL, err := url.Parse(upstream.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	proxyServer := httptest.NewServer(&Handler{
+		Tools:   []definition.Tool{definition.MustGet("gh")},
+		Store:   secrets,
+		Audit:   audit.NewLog(),
+		Session: "session-secret",
+		Resolve: func(host string) (*url.URL, bool) {
+			return upstreamURL, true
+		},
+	})
+	defer proxyServer.Close()
+
+	proxyURL, err := url.Parse(proxyServer.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := &http.Client{Transport: &http.Transport{Proxy: http.ProxyURL(proxyURL)}}
+	req, err := http.NewRequest(http.MethodGet, "http://api.github.com/user", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusProxyAuthRequired {
+		t.Fatalf("unauthenticated status = %d, want 407", resp.StatusCode)
+	}
+
+	proxyURL.User = url.UserPassword("lyre", "session-secret")
+	client = &http.Client{Transport: &http.Transport{Proxy: http.ProxyURL(proxyURL)}}
+	req, err = http.NewRequest(http.MethodGet, "http://api.github.com/user", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err = client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("authenticated status = %d, want 200", resp.StatusCode)
+	}
+}
+
 func TestRouteBRunnerAuditsRemoteExecution(t *testing.T) {
 	dir := t.TempDir()
 	fixture := filepath.Join(dir, "psql-fixture")

@@ -34,3 +34,7 @@ func CAPath() string {
 func CAKeyPath() string {
 	return filepath.Join(HomeDir(), "server", "ca-key.pem")
 }
+
+func SessionTokenPath() string {
+	return filepath.Join(HomeDir(), "client", "session-token")
+}

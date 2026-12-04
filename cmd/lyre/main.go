@@ -165,6 +165,7 @@ func install(args []string) {
 	proxyURL := fs.String("proxy", "http://127.0.0.1:8181", "Lyrebird proxy URL")
 	caPath := fs.String("ca", client.CAPath(), "Lyrebird CA certificate path")
 	caKeyPath := fs.String("ca-key", client.CAKeyPath(), "Lyrebird CA private key path")
+	sessionPath := fs.String("session", client.SessionTokenPath(), "client proxy session token path")
 	fs.Usage = func() {
 		fmt.Fprintln(os.Stderr, "usage: lyre install <tool> [-real /path/to/tool]")
 	}
@@ -196,8 +197,16 @@ func install(args []string) {
 	if _, err := cert.OpenAuthority(*caPath, *caKeyPath); err != nil {
 		log.Fatal(err)
 	}
+	sessionToken, err := client.EnsureSessionToken(*sessionPath)
+	if err != nil {
+		log.Fatal(err)
+	}
+	authenticatedProxyURL, err := proxyURLWithSession(*proxyURL, sessionToken)
+	if err != nil {
+		log.Fatal(err)
+	}
 	path := filepath.Join(*binDir, tool.Name)
-	if err := os.WriteFile(path, []byte(wrapperScript(tool, real, *proxyURL, *caPath)), 0o755); err != nil {
+	if err := os.WriteFile(path, []byte(wrapperScript(tool, real, authenticatedProxyURL, *caPath)), 0o755); err != nil {
 		log.Fatal(err)
 	}
 	fmt.Fprintf(os.Stderr, "installed %s wrapper at %s\n", tool.Name, path)
@@ -215,6 +224,8 @@ func serve(args []string) {
 	storePath := fs.String("store", client.ServerStorePath(), "server credential store path")
 	caPath := fs.String("ca", client.CAPath(), "Lyrebird CA certificate path")
 	caKeyPath := fs.String("ca-key", client.CAKeyPath(), "Lyrebird CA private key path")
+	sessionPath := fs.String("session", client.SessionTokenPath(), "client proxy session token path")
+	noAuth := fs.Bool("no-auth", false, "disable proxy session authentication")
 	fs.Var(&tokens, "token", "credential in name=value form; repeatable")
 	fs.Var(&awsKeys, "aws", "AWS credential in name=access_key:secret_key[:session_token] form; repeatable")
 	fs.Var(&mappings, "map", "test/dev upstream mapping in host=http://host:port form; repeatable")
@@ -266,11 +277,19 @@ func serve(args []string) {
 	if err != nil {
 		log.Fatal(err)
 	}
+	sessionToken := ""
+	if !*noAuth {
+		sessionToken, err = client.EnsureSessionToken(*sessionPath)
+		if err != nil {
+			log.Fatal(err)
+		}
+	}
 	handler := &proxy.Handler{
-		Tools: tools,
-		Store: secrets,
-		Audit: audit.NewLog(),
-		CA:    authority,
+		Tools:   tools,
+		Store:   secrets,
+		Audit:   audit.NewLog(),
+		CA:      authority,
+		Session: sessionToken,
 		Resolve: func(host string) (*url.URL, bool) {
 			target, ok := resolveMap[host]
 			return target, ok
@@ -412,6 +431,18 @@ func wrapperScript(tool definition.Tool, real, proxyURL, caPath string) string {
 
 func shellQuote(value string) string {
 	return "'" + strings.ReplaceAll(value, "'", "'\"'\"'") + "'"
+}
+
+func proxyURLWithSession(rawURL, token string) (string, error) {
+	if token == "" {
+		return rawURL, nil
+	}
+	parsed, err := url.Parse(rawURL)
+	if err != nil {
+		return "", err
+	}
+	parsed.User = url.UserPassword("lyre", token)
+	return parsed.String(), nil
 }
 
 func readSecretFromStdin() (string, error) {
