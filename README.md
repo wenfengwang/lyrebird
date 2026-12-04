@@ -36,7 +36,7 @@ go run ./cmd/lyre env gh
 Store a GitHub token on the Lyrebird server side, install a wrapper, and run the proxy:
 
 ```sh
-go run ./cmd/lyre login gh -token ghp_real_token
+printf '%s\n' ghp_real_token | go run ./cmd/lyre login gh -token-stdin
 go run ./cmd/lyre install gh -real "$(command -v gh)"
 export PATH="$HOME/.lyrebird/bin:$PATH"
 go run ./cmd/lyre serve -tool gh
