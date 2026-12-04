@@ -35,7 +35,7 @@ Each existing product solves part of this. None of them does all of it.
 
 Lyrebird is an open-source package manager and proxy for command-line tools, built so that **credentials never live on the machine where the tools run**.
 
-- `lyrebird install aws` installs a local `aws`. It takes the same commands and flags, prints the same output and returns the same exit codes as the official one. People and agents use it exactly as they would the official tool.
+- `lyre install aws` installs a local `aws`. It takes the same commands and flags, prints the same output and returns the same exit codes as the official one. People and agents use it exactly as they would the official tool.
 - Logging in happens against the Lyrebird server, and the credential is stored there. The local machine never holds it.
 - Lyrebird maintains, in one place, what each supported tool needs: how it is installed, how it logs in, and how its requests are authenticated. Supporting a new tool means adding its definition, not building a new integration.
 
@@ -53,7 +53,7 @@ The name comes from the lyrebird, an Australian bird that imitates any sound it 
 
 ### 5.1 The pieces
 
-- **The client, `lyrebird`.** It installs a pinned version of each tool and wraps it. It is used only to install, log in and manage; day to day, users type `aws` or `stripe`.
+- **The client, `lyre`.** It installs a pinned version of each tool and wraps it. It is used only to install, log in and manage; day to day, users type `aws` or `stripe`.
 - **The server.** It stores credentials, runs the proxy or the remote execution described below, and keeps the request log.
 - **The tool definitions.** One per supported tool: how to install it, which hosts it calls, where its credential goes in a request, how it logs in, and which of the two routes below it uses.
 
@@ -88,7 +88,7 @@ For request signing there is a third option: the proxy re-signs requests in Rout
 
 ### 5.3 Login
 
-A user logs in through `lyrebird login <tool>`; the credential goes to the server.
+A user logs in through `lyre login <tool>`; the credential goes to the server.
 
 - **API keys** are the simplest: the user pastes the key, and it goes to the server.
 - **OAuth** gives a better experience but needs an OAuth application registered with each provider.
@@ -118,4 +118,3 @@ Lyrebird is a separate product, usable by any agent platform or person. Paddock 
 4. Rules on requests (for example read-only, or human approval for changes): whether, when and how.
 5. The language and storage of the server and client.
 6. The license.
-7. A short command alias.
