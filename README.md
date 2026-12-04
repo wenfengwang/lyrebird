@@ -22,8 +22,8 @@ This repository now includes the first Go prototype of the Lyrebird core:
 Build and test:
 
 ```sh
-go test ./...
-go build ./cmd/lyre
+make test
+make build
 ```
 
 Inspect built-in definitions:
@@ -52,7 +52,7 @@ curl http://127.0.0.1:8181/_lyrebird/audit
 Run the end-to-end fixture demo with the real `gh` and `git` binaries:
 
 ```sh
-GO=/path/to/go ./scripts/demo-gh-fixture.sh
+make demo-gh
 ```
 
 The demo starts a local fake GitHub upstream, runs the Lyrebird proxy, installs a `gh` wrapper, proves `gh api user` works through HTTPS `CONNECT`, and proves git-over-HTTPS gets only a placeholder from `gh auth git-credential` while the proxy injects the server-held token upstream.
