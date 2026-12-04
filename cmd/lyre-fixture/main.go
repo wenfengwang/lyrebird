@@ -32,6 +32,7 @@ func main() {
 	secrets.PutToken("anthropic_api_key", gh.AnthropicKey)
 	secrets.PutToken("datadog_api_key", gh.DatadogAPI)
 	secrets.PutToken("datadog_app_key", gh.DatadogApp)
+	secrets.PutToken("google_access_token", gh.GoogleAccess)
 	secrets.PutAWS("aws_default", store.AWSCredential{
 		AccessKeyID:     gh.AWSAccessKey,
 		SecretAccessKey: "aws-real-secret-fixture",
@@ -50,6 +51,7 @@ func main() {
 			definition.MustGet("anthropic"),
 			definition.MustGet("datadog"),
 			definition.MustGet("aws"),
+			definition.MustGet("gcloud"),
 		},
 		Store:     secrets,
 		Audit:     audit.NewLog(),
@@ -57,7 +59,7 @@ func main() {
 		Transport: gh.Transport(),
 		Resolve: func(host string) (*url.URL, bool) {
 			switch host {
-			case "api.github.com", "github.com", "api.anthropic.com", "api.datadoghq.com", "s3.amazonaws.com":
+			case "api.github.com", "github.com", "api.anthropic.com", "api.datadoghq.com", "s3.amazonaws.com", "storage.googleapis.com":
 				return upstream, true
 			}
 			return nil, false

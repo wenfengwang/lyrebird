@@ -10,9 +10,10 @@ const (
 type BindingKind string
 
 const (
-	BindingHeader   BindingKind = "header"
-	BindingBasic    BindingKind = "basic"
-	BindingAWSSigV4 BindingKind = "aws_sigv4"
+	BindingHeader     BindingKind = "header"
+	BindingBasic      BindingKind = "basic"
+	BindingAWSSigV4   BindingKind = "aws_sigv4"
+	BindingOAuthToken BindingKind = "oauth_token"
 )
 
 type Tool struct {
@@ -40,6 +41,10 @@ type Binding struct {
 
 	AWSService string
 	AWSRegion  string
+
+	TokenPath        string
+	AccessToken      string
+	PlaceholderToken string
 }
 
 type Exec struct {

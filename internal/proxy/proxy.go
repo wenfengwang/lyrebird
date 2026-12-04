@@ -86,6 +86,9 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
+	if h.serveSyntheticBinding(w, r, tool, bindings, host) {
+		return
+	}
 
 	out, err := cloneProxyRequest(r, host, h.Resolve)
 	if err != nil {
@@ -136,6 +139,19 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
+	if resp.StatusCode == http.StatusSwitchingProtocols {
+		h.tunnelUpgrade(w, resp)
+		h.record(audit.Event{
+			Tool:       tool.Name,
+			Route:      string(definition.RouteProxy),
+			Method:     r.Method,
+			Host:       host,
+			Path:       pathForAudit(r),
+			StatusCode: resp.StatusCode,
+			Decision:   "allow",
+		})
+		return
+	}
 	defer resp.Body.Close()
 
 	copyHeader(w.Header(), resp.Header)
@@ -150,6 +166,38 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		StatusCode: resp.StatusCode,
 		Decision:   "allow",
 	})
+}
+
+func (h *Handler) tunnelUpgrade(w http.ResponseWriter, resp *http.Response) {
+	defer resp.Body.Close()
+	hijacker, ok := w.(http.Hijacker)
+	if !ok {
+		http.Error(w, "lyrebird: response writer cannot hijack", http.StatusInternalServerError)
+		return
+	}
+	upstream, ok := resp.Body.(io.ReadWriteCloser)
+	if !ok {
+		http.Error(w, "lyrebird: upstream upgrade body is not writable", http.StatusBadGateway)
+		return
+	}
+	client, _, err := hijacker.Hijack()
+	if err != nil {
+		return
+	}
+	defer client.Close()
+	if err := resp.Write(client); err != nil {
+		return
+	}
+	done := make(chan struct{}, 2)
+	go func() {
+		_, _ = io.Copy(upstream, client)
+		done <- struct{}{}
+	}()
+	go func() {
+		_, _ = io.Copy(client, upstream)
+		done <- struct{}{}
+	}()
+	<-done
 }
 
 func (h *Handler) serveManagement(w http.ResponseWriter, r *http.Request) {
@@ -181,6 +229,43 @@ func (h *Handler) authorized(r *http.Request) bool {
 	}
 	username, password, ok := parseBasicProxyAuth(header)
 	if ok && username == "lyre" && password == h.Session {
+		return true
+	}
+	return false
+}
+
+func (h *Handler) serveSyntheticBinding(w http.ResponseWriter, r *http.Request, tool definition.Tool, bindings []definition.Binding, host string) bool {
+	for _, binding := range bindings {
+		if binding.Kind != definition.BindingOAuthToken {
+			continue
+		}
+		if binding.TokenPath != "" && r.URL.Path != binding.TokenPath {
+			continue
+		}
+		placeholder := binding.PlaceholderToken
+		if placeholder == "" {
+			placeholder = "lyrebird.placeholder.access_token"
+		}
+		_, _ = io.Copy(io.Discard, r.Body)
+		_ = r.Body.Close()
+		body, _ := json.Marshal(map[string]any{
+			"access_token": placeholder,
+			"expires_in":   3600,
+			"token_type":   "Bearer",
+		})
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Content-Length", fmt.Sprintf("%d", len(body)+1))
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(append(body, '\n'))
+		h.record(audit.Event{
+			Tool:       tool.Name,
+			Route:      string(definition.RouteProxy),
+			Method:     r.Method,
+			Host:       host,
+			Path:       pathForAudit(r),
+			StatusCode: http.StatusOK,
+			Decision:   "allow",
+		})
 		return true
 	}
 	return false
@@ -282,6 +367,8 @@ func (h *Handler) applyBinding(r *http.Request, binding definition.Binding) erro
 			return fmt.Errorf("aws binding %s: %w", binding.Credential, err)
 		}
 		return SignAWSV4(r, secret, binding.AWSRegion, binding.AWSService)
+	case definition.BindingOAuthToken:
+		// OAuth token endpoint bindings are served before forwarding.
 	default:
 		return fmt.Errorf("unsupported binding kind %q", binding.Kind)
 	}

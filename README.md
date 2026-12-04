@@ -17,13 +17,18 @@ This repository now includes the first Go prototype of the Lyrebird core:
 - `lyre install` wrapper generation with placeholder credentials;
 - audit events for proxied requests;
 - an AWS SigV4 re-signing spike;
-- a Route B allowlisted remote-execution runner spike.
+- OAuth token endpoint mint/refresh placeholder handling;
+- HTTP Upgrade/WebSocket-style long connection tunneling;
+- a Route B allowlisted remote-execution runner spike with a temporary workdir and reduced environment;
+- a minimal Postgres wire-protocol fixture for database-client validation;
+- a container image shape for running the proxy away from the tool host.
 
 Build and test:
 
 ```sh
 make test
 make build
+make docker-build
 ```
 
 Inspect built-in definitions:
@@ -40,6 +45,14 @@ printf '%s\n' ghp_real_token | go run ./cmd/lyre login gh -token-stdin
 go run ./cmd/lyre install gh -real "$(command -v gh)"
 export PATH="$HOME/.lyrebird/bin:$PATH"
 go run ./cmd/lyre serve -tool gh
+```
+
+For a remote proxy, run `serve` on the server with an explicit session token and install local wrappers with the same token:
+
+```sh
+export LYREBIRD_PROXY_SESSION="$(openssl rand -hex 32)"
+docker run -p 8181:8181 -e LYREBIRD_PROXY_SESSION lyrebird:prototype
+go run ./cmd/lyre install gh -real "$(command -v gh)" -proxy http://server.example:8181 -session-token "$LYREBIRD_PROXY_SESSION"
 ```
 
 Use `-read-only` on `serve` to deny mutating HTTP methods before they reach the upstream service:
@@ -71,4 +84,14 @@ make demo-paths
 
 That demo drives custom headers, multiple headers, AWS SigV4 re-signing with the real `aws` CLI, and Route B execution against fixtures.
 
-The current proxy is a development prototype used to validate the credential binding model. It can intercept HTTPS with a generated local CA, but production still needs remote deployment, client authentication, encrypted durable storage, rules, approval, stronger isolation, and deeper runtime trust-store hardening so real credentials never enter the tool-running machine.
+It also covers OAuth token minting for a gcloud-shaped flow, HTTP Upgrade long connections, and a real `psql` client speaking the Postgres wire protocol to a fixture server.
+
+Run the remote deployment smoke demo when Docker is available:
+
+```sh
+make demo-remote-container
+```
+
+That demo builds the server image, starts `lyre serve` in a container, and verifies the remote proxy requires the configured session token.
+
+The current proxy is a development prototype used to validate the credential binding model. It can run remotely in a container and intercept HTTPS with a generated CA, but production still needs real client identity, encrypted durable storage, rules, approval, stronger process/network isolation, and deeper runtime trust-store hardening so real credentials never enter the tool-running machine.

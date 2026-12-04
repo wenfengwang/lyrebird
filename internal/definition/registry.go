@@ -84,6 +84,30 @@ func Builtins() map[string]Tool {
 				},
 			},
 		},
+		"gcloud": {
+			Name:  "gcloud",
+			Route: RouteProxy,
+			Placeholder: Placeholder{Env: map[string]string{
+				"CLOUDSDK_AUTH_ACCESS_TOKEN": "ya29.lyrebird.placeholder",
+			}},
+			Bindings: []Binding{
+				{
+					Host:             "oauth2.googleapis.com",
+					Kind:             BindingOAuthToken,
+					Credential:       "google_access_token",
+					TokenPath:        "/token",
+					PlaceholderToken: "ya29.lyrebird.placeholder",
+				},
+				{
+					Host:        "*.googleapis.com",
+					Kind:        BindingHeader,
+					Credential:  "google_access_token",
+					HeaderName:  "Authorization",
+					Template:    "Bearer {{secret}}",
+					AccessToken: "ya29.lyrebird.placeholder",
+				},
+			},
+		},
 		"psql": {
 			Name:  "psql",
 			Route: RouteExec,

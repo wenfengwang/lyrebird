@@ -20,6 +20,7 @@ type GitHub struct {
 	DatadogAPI   string
 	DatadogApp   string
 	AWSAccessKey string
+	GoogleAccess string
 	Server       *httptest.Server
 }
 
@@ -33,6 +34,7 @@ func NewGitHub(token string) *GitHub {
 		DatadogAPI:   "dd-api-real-fixture",
 		DatadogApp:   "dd-app-real-fixture",
 		AWSAccessKey: "AKIALYREBIRDFIXTURE",
+		GoogleAccess: "ya29.real.fixture",
 	}
 	f.Server = httptest.NewTLSServer(http.HandlerFunc(f.serve))
 	return f
@@ -101,6 +103,10 @@ func (f *GitHub) serve(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "bad datadog keys", http.StatusUnauthorized)
 			return
 		}
+		if r.URL.Path == "/live" && strings.EqualFold(r.Header.Get("Upgrade"), "lyrebird-stream") {
+			f.serveUpgrade(w, r)
+			return
+		}
 		_ = json.NewEncoder(w).Encode(map[string]bool{"valid": true})
 	case "s3.amazonaws.com":
 		auth := r.Header.Get("Authorization")
@@ -110,6 +116,12 @@ func (f *GitHub) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		w.Header().Set("Content-Type", "application/xml")
 		_, _ = io.WriteString(w, `<?xml version="1.0" encoding="UTF-8"?><ListAllMyBucketsResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/"><Owner><ID>fixture</ID><DisplayName>fixture</DisplayName></Owner><Buckets></Buckets></ListAllMyBucketsResult>`)
+	case "storage.googleapis.com":
+		if r.Header.Get("Authorization") != "Bearer "+f.GoogleAccess {
+			http.Error(w, "bad google access token", http.StatusUnauthorized)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"kind": "storage#buckets", "items": []any{}})
 	default:
 		http.Error(w, "unexpected fixture host "+r.Host, http.StatusBadGateway)
 	}
@@ -141,4 +153,19 @@ func (f *GitHub) serveGit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	http.Error(w, "fixture git endpoint only implements info/refs", http.StatusNotImplemented)
+}
+
+func (f *GitHub) serveUpgrade(w http.ResponseWriter, r *http.Request) {
+	hijacker, ok := w.(http.Hijacker)
+	if !ok {
+		http.Error(w, "fixture cannot hijack", http.StatusInternalServerError)
+		return
+	}
+	conn, _, err := hijacker.Hijack()
+	if err != nil {
+		return
+	}
+	defer conn.Close()
+	_, _ = io.WriteString(conn, "HTTP/1.1 101 Switching Protocols\r\nUpgrade: lyrebird-stream\r\nConnection: Upgrade\r\n\r\n")
+	_, _ = io.WriteString(conn, "fixture-stream-ok\n")
 }

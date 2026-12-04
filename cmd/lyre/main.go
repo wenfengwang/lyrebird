@@ -170,6 +170,7 @@ func install(args []string) {
 	caPath := fs.String("ca", client.CAPath(), "Lyrebird CA certificate path")
 	caKeyPath := fs.String("ca-key", client.CAKeyPath(), "Lyrebird CA private key path")
 	sessionPath := fs.String("session", client.SessionTokenPath(), "client proxy session token path")
+	sessionTokenFlag := fs.String("session-token", "", "proxy session token to bake into the wrapper")
 	fs.Usage = func() {
 		fmt.Fprintln(os.Stderr, "usage: lyre install <tool> [-real /path/to/tool]")
 	}
@@ -201,9 +202,16 @@ func install(args []string) {
 	if _, err := cert.OpenAuthority(*caPath, *caKeyPath); err != nil {
 		log.Fatal(err)
 	}
-	sessionToken, err := client.EnsureSessionToken(*sessionPath)
-	if err != nil {
-		log.Fatal(err)
+	sessionToken := *sessionTokenFlag
+	if sessionToken == "" {
+		sessionToken = os.Getenv("LYREBIRD_PROXY_SESSION")
+	}
+	if sessionToken == "" {
+		var err error
+		sessionToken, err = client.EnsureSessionToken(*sessionPath)
+		if err != nil {
+			log.Fatal(err)
+		}
 	}
 	authenticatedProxyURL, err := proxyURLWithSession(*proxyURL, sessionToken)
 	if err != nil {
@@ -259,6 +267,7 @@ func serve(args []string) {
 	caPath := fs.String("ca", client.CAPath(), "Lyrebird CA certificate path")
 	caKeyPath := fs.String("ca-key", client.CAKeyPath(), "Lyrebird CA private key path")
 	sessionPath := fs.String("session", client.SessionTokenPath(), "client proxy session token path")
+	sessionTokenFlag := fs.String("session-token", "", "proxy session token required from wrappers")
 	noAuth := fs.Bool("no-auth", false, "disable proxy session authentication")
 	readOnly := fs.Bool("read-only", false, "deny mutating HTTP methods")
 	fs.Var(&tokens, "token", "credential in name=value form; repeatable")
@@ -314,9 +323,15 @@ func serve(args []string) {
 	}
 	sessionToken := ""
 	if !*noAuth {
-		sessionToken, err = client.EnsureSessionToken(*sessionPath)
-		if err != nil {
-			log.Fatal(err)
+		sessionToken = *sessionTokenFlag
+		if sessionToken == "" {
+			sessionToken = os.Getenv("LYREBIRD_PROXY_SESSION")
+		}
+		if sessionToken == "" {
+			sessionToken, err = client.EnsureSessionToken(*sessionPath)
+			if err != nil {
+				log.Fatal(err)
+			}
 		}
 	}
 	handler := &proxy.Handler{
@@ -375,7 +390,7 @@ commands:
   definitions          print built-in tool definitions as JSON
   env <tool>           print placeholder env exports for a tool wrapper
   login <tool>          store a tool credential on the Lyrebird server
-  install <tool>        install a local wrapper for a real CLI binary
+  install <tool>        install a wrapper for a real CLI binary
   exec <tool> -- ...    run an allowlisted Route B command
   serve [flags]        run the Route A HTTP proxy prototype`)
 }

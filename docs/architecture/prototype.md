@@ -19,6 +19,7 @@ The `lyre` binary currently exposes:
 - `lyre login <tool>`: store a credential in the server-side store.
 - `lyre install <tool>`: generate a wrapper that injects placeholder credentials and proxy/CA settings.
 - `lyre serve`: run the proxy with server-held credentials.
+- `lyre exec <tool> -- ...`: run an allowlisted Route B command with a reduced environment.
 
 ## Credential paths covered
 
@@ -31,9 +32,14 @@ The end-to-end tests cover one representative for each early path:
 | Custom header | `anthropic` | Replaces `x-api-key` |
 | Multiple headers | `datadog` | Injects both `DD-API-KEY` and `DD-APPLICATION-KEY` |
 | Request signing | `aws` | Re-signs a request with AWS SigV4 |
-| Remote execution | `psql` | Runs an allowlisted server-side command and audits it |
+| OAuth mint/refresh | `gcloud` | Returns a placeholder access token from the OAuth token endpoint, then injects the real server-held access token into Google API calls |
+| Long connection | `datadog` fixture | Tunnels HTTP `101 Switching Protocols` connections after injecting headers |
+| Remote execution | `psql` | Runs an allowlisted server-side command in a temporary workdir with a reduced environment and audits it |
+| Database protocol | `psql` fixture | Exercises the real Postgres wire protocol with the stock `psql` client |
 
 These are deliberately broader than one CLI. The goal of this stage is to learn the definition schema and proxy/exec contracts before adding many tools.
+
+The long-connection path currently proves HTTP Upgrade/WebSocket-style behavior. Full HTTP/2 gRPC proxying still needs a separate transport path because gRPC does not use the same `101` upgrade mechanism.
 
 ## HTTPS interception
 
@@ -72,24 +78,58 @@ http://lyre:<session>@127.0.0.1:8181
 
 Most HTTP clients turn that into `Proxy-Authorization: Basic ...`. The proxy also accepts `Proxy-Authorization: Bearer <session>`. This is not a replacement for production client authentication, but it prevents an unauthenticated local process from using a running development proxy by accident.
 
+For remote deployment the session token can be supplied explicitly on both sides:
+
+```sh
+export LYREBIRD_PROXY_SESSION="$(openssl rand -hex 32)"
+lyre serve -listen 0.0.0.0:8181
+lyre install gh -proxy http://server.example:8181 -session-token "$LYREBIRD_PROXY_SESSION"
+```
+
+This lets the credential store, CA private key, and proxy session live on the server while wrappers run on another machine.
+
+## Remote container shape
+
+The repository includes a `Dockerfile` for the server side:
+
+```sh
+docker build -t lyrebird:prototype .
+docker run -p 8181:8181 -e LYREBIRD_PROXY_SESSION lyrebird:prototype
+```
+
+The container runs as a non-root `lyrebird` user, stores server state under `/var/lib/lyrebird`, and exposes only the proxy process. The `make demo-remote-container` target builds this image and verifies that unauthenticated proxy use is denied.
+
+This is still an early deployment shape, not a production isolation boundary. Production should put this behind TLS, use stable server identity, use an encrypted credential backend, and add network egress policy per tool.
+
+## Route B isolation
+
+Route B remains an allowlisted execution path, but the runner now defaults to:
+
+- a fresh temporary working directory per invocation;
+- a scoped `HOME` inside that temporary directory;
+- `TMPDIR` set to the same isolated directory;
+- no inherited environment except a minimal `PATH`, unless explicitly configured otherwise.
+
+That is enough to validate the boundary for CLI flows that cannot be expressed as HTTP proxying. It is not yet a replacement for a real remote sandbox, PTY/file relay, or per-command filesystem/network policy.
+
 ## What is not implemented yet
 
 The prototype does not yet claim production security:
 
 - Full runtime trust-store setup for Go, Node, Python, git, curl, Java, and Rust across platforms.
-- Remote deployment of the proxy away from the tool-running machine.
 - Durable encrypted credential storage.
 - Production authentication from client wrappers to the Lyrebird server.
 - Rules and human approval.
 - Package installation and wrapper generation.
-- File relay, PTY relay, and sandbox isolation for Route B.
+- Full HTTP/2 gRPC proxying.
+- File relay, PTY relay, and stronger sandbox isolation for Route B.
 
 ## Next production step
 
-The next step should be a real `gh` wrapper flow:
+The next production milestone should turn the remote container shape into a real hosted server:
 
-1. `lyre login gh` stores a GitHub token on the server.
-2. `lyre install gh` creates a wrapper that injects only placeholder values.
-3. `gh api user` and git-over-HTTPS pass through the remote proxy.
-4. The server audit log records host, method, path, status, and tool.
-5. The local machine never sees the real GitHub token.
+1. Server identity and TLS termination for the remote proxy.
+2. Per-client authentication instead of one shared prototype session string.
+3. Encrypted credential storage and revocation state.
+4. Per-tool egress policy and read/write rules.
+5. A remote `gh` wrapper flow where `gh api user` and git-over-HTTPS pass through the hosted proxy and the local machine never sees the real GitHub token.

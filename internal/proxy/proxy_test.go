@@ -5,7 +5,9 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/base64"
+	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -220,6 +222,76 @@ func TestConnectMITMInjectsCredentials(t *testing.T) {
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("status = %d, want 200", resp.StatusCode)
+	}
+}
+
+func TestOAuthTokenBindingMintsPlaceholderAndInjectsRealAccessToken(t *testing.T) {
+	secrets := store.NewMemory()
+	secrets.PutToken("google_access_token", "ya29.real")
+	upstreamCalls := 0
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		upstreamCalls++
+		if r.Host != "storage.googleapis.com" {
+			t.Fatalf("unexpected upstream host %q", r.Host)
+		}
+		requireHeader(t, r, "Authorization", "Bearer ya29.real")
+		fmt.Fprint(w, "ok")
+	}))
+	defer upstream.Close()
+	upstreamURL, err := url.Parse(upstream.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	proxyServer := httptest.NewServer(&Handler{
+		Tools: []definition.Tool{definition.MustGet("gcloud")},
+		Store: secrets,
+		Audit: audit.NewLog(),
+		Resolve: func(host string) (*url.URL, bool) {
+			return upstreamURL, true
+		},
+	})
+	defer proxyServer.Close()
+	proxyURL, err := url.Parse(proxyServer.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := &http.Client{Transport: &http.Transport{Proxy: http.ProxyURL(proxyURL)}}
+
+	resp, err := client.Post("http://oauth2.googleapis.com/token", "application/x-www-form-urlencoded", strings.NewReader("grant_type=refresh_token&refresh_token=placeholder"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(resp.Body)
+		t.Fatalf("status = %d, body = %s", resp.StatusCode, body)
+	}
+	var token map[string]any
+	if err := json.NewDecoder(resp.Body).Decode(&token); err != nil {
+		t.Fatal(err)
+	}
+	if token["access_token"] != "ya29.lyrebird.placeholder" {
+		t.Fatalf("access_token = %v", token["access_token"])
+	}
+	if upstreamCalls != 0 {
+		t.Fatalf("oauth token request reached upstream %d times", upstreamCalls)
+	}
+
+	req, err := http.NewRequest(http.MethodGet, "http://storage.googleapis.com/storage/v1/b", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer ya29.lyrebird.placeholder")
+	resp, err = client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d, want 200", resp.StatusCode)
+	}
+	if upstreamCalls != 1 {
+		t.Fatalf("upstream calls = %d, want 1", upstreamCalls)
 	}
 }
 
