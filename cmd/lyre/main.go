@@ -226,6 +226,7 @@ func serve(args []string) {
 	caKeyPath := fs.String("ca-key", client.CAKeyPath(), "Lyrebird CA private key path")
 	sessionPath := fs.String("session", client.SessionTokenPath(), "client proxy session token path")
 	noAuth := fs.Bool("no-auth", false, "disable proxy session authentication")
+	readOnly := fs.Bool("read-only", false, "deny mutating HTTP methods")
 	fs.Var(&tokens, "token", "credential in name=value form; repeatable")
 	fs.Var(&awsKeys, "aws", "AWS credential in name=access_key:secret_key[:session_token] form; repeatable")
 	fs.Var(&mappings, "map", "test/dev upstream mapping in host=http://host:port form; repeatable")
@@ -285,11 +286,12 @@ func serve(args []string) {
 		}
 	}
 	handler := &proxy.Handler{
-		Tools:   tools,
-		Store:   secrets,
-		Audit:   audit.NewLog(),
-		CA:      authority,
-		Session: sessionToken,
+		Tools:    tools,
+		Store:    secrets,
+		Audit:    audit.NewLog(),
+		CA:       authority,
+		Session:  sessionToken,
+		ReadOnly: *readOnly,
 		Resolve: func(host string) (*url.URL, bool) {
 			target, ok := resolveMap[host]
 			return target, ok

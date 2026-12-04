@@ -58,6 +58,10 @@ The proxy exposes local development endpoints:
 - `/_lyrebird/health`
 - `/_lyrebird/audit`
 
+## Read-only policy
+
+`lyre serve -read-only` denies mutating HTTP methods before credential injection and records the denial in the audit log. This is the first small version of request rules from the product definition. It is intentionally global in the prototype; production rules should be per tool, credential, actor, host, path, method, and approval state.
+
 ## Proxy session
 
 The wrapper proxy URL includes a generated session credential as userinfo:

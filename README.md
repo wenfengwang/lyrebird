@@ -42,6 +42,12 @@ export PATH="$HOME/.lyrebird/bin:$PATH"
 go run ./cmd/lyre serve -tool gh
 ```
 
+Use `-read-only` on `serve` to deny mutating HTTP methods before they reach the upstream service:
+
+```sh
+go run ./cmd/lyre serve -tool gh -read-only
+```
+
 Inspect health and audit events:
 
 ```sh

@@ -35,6 +35,7 @@ type Handler struct {
 	Resolve   TargetResolver
 	CA        *cert.Authority
 	Session   string
+	ReadOnly  bool
 }
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -69,6 +70,19 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			Path:     pathForAudit(r),
 			Decision: "deny",
 			Error:    "no binding for host",
+		})
+		return
+	}
+	if h.ReadOnly && !safeMethod(r.Method) {
+		http.Error(w, "lyrebird: read-only policy denied request", http.StatusForbidden)
+		h.record(audit.Event{
+			Tool:     tool.Name,
+			Route:    string(definition.RouteProxy),
+			Method:   r.Method,
+			Host:     host,
+			Path:     pathForAudit(r),
+			Decision: "deny",
+			Error:    "read-only policy denied request",
 		})
 		return
 	}
@@ -357,6 +371,15 @@ func connectHost(value string) string {
 
 func shouldClose(req *http.Request, resp *http.Response) bool {
 	return req.Close || resp.Close || strings.EqualFold(req.Header.Get("Connection"), "close")
+}
+
+func safeMethod(method string) bool {
+	switch method {
+	case http.MethodGet, http.MethodHead, http.MethodOptions:
+		return true
+	default:
+		return false
+	}
 }
 
 func pathForAudit(r *http.Request) string {

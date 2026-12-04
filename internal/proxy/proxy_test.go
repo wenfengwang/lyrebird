@@ -280,6 +280,56 @@ func TestProxyRequiresSessionWhenConfigured(t *testing.T) {
 	}
 }
 
+func TestReadOnlyPolicyDeniesMutatingMethods(t *testing.T) {
+	secrets := store.NewMemory()
+	secrets.PutToken("github_token", "ghp_real")
+	upstreamCalls := 0
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		upstreamCalls++
+		fmt.Fprint(w, "ok")
+	}))
+	defer upstream.Close()
+	upstreamURL, err := url.Parse(upstream.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	auditLog := audit.NewLog()
+	proxyServer := httptest.NewServer(&Handler{
+		Tools:    []definition.Tool{definition.MustGet("gh")},
+		Store:    secrets,
+		Audit:    auditLog,
+		ReadOnly: true,
+		Resolve: func(host string) (*url.URL, bool) {
+			return upstreamURL, true
+		},
+	})
+	defer proxyServer.Close()
+	proxyURL, err := url.Parse(proxyServer.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := &http.Client{Transport: &http.Transport{Proxy: http.ProxyURL(proxyURL)}}
+	req, err := http.NewRequest(http.MethodPost, "http://api.github.com/repos/o/r/issues", strings.NewReader("{}"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("status = %d, want 403", resp.StatusCode)
+	}
+	if upstreamCalls != 0 {
+		t.Fatalf("upstream calls = %d, want 0", upstreamCalls)
+	}
+	events := auditLog.Events()
+	if len(events) != 1 || events[0].Decision != "deny" || events[0].Method != http.MethodPost {
+		t.Fatalf("unexpected audit events: %+v", events)
+	}
+}
+
 func TestRouteBRunnerAuditsRemoteExecution(t *testing.T) {
 	dir := t.TempDir()
 	fixture := filepath.Join(dir, "psql-fixture")
