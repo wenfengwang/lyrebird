@@ -34,12 +34,13 @@ The end-to-end tests cover one representative for each early path:
 | Request signing | `aws` | Re-signs a request with AWS SigV4 |
 | OAuth mint/refresh | `gcloud` | Returns a placeholder access token from the OAuth token endpoint, then injects the real server-held access token into Google API calls |
 | Long connection | `datadog` fixture | Tunnels HTTP `101 Switching Protocols` connections after injecting headers |
+| HTTP/2 gRPC | `grpcdemo` | MITMs HTTPS `CONNECT`, negotiates `h2`, replaces placeholder gRPC metadata, and forwards to an HTTP/2 upstream |
 | Remote execution | `psql` | Runs an allowlisted server-side command in a temporary workdir with a reduced environment and audits it |
 | Database protocol | `psql` fixture | Exercises the real Postgres wire protocol with the stock `psql` client |
 
 These are deliberately broader than one CLI. The goal of this stage is to learn the definition schema and proxy/exec contracts before adding many tools.
 
-The long-connection path currently proves HTTP Upgrade/WebSocket-style behavior. Full HTTP/2 gRPC proxying still needs a separate transport path because gRPC does not use the same `101` upgrade mechanism.
+The long-connection path covers both HTTP Upgrade/WebSocket-style behavior and HTTP/2 gRPC. The gRPC fixture uses real HTTP/2 framing and gRPC message/trailer framing, but intentionally avoids generated protobuf stubs so the demo has no external CLI dependency.
 
 ## HTTPS interception
 
@@ -121,7 +122,7 @@ The prototype does not yet claim production security:
 - Production authentication from client wrappers to the Lyrebird server.
 - Rules and human approval.
 - Package installation and wrapper generation.
-- Full HTTP/2 gRPC proxying.
+- grpc-go/grpcurl compatibility fixtures for bidi streaming, deadlines, cancellation, and large messages.
 - File relay, PTY relay, and stronger sandbox isolation for Route B.
 
 ## Next production step

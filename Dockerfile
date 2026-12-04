@@ -1,7 +1,7 @@
-FROM golang:1.23-bookworm AS build
+FROM golang:1.26-bookworm AS build
 
 WORKDIR /src
-COPY go.mod ./
+COPY go.mod go.sum ./
 COPY cmd ./cmd
 COPY internal ./internal
 RUN go build -trimpath -o /out/lyre ./cmd/lyre

@@ -32,6 +32,8 @@ done
 "$GO" run ./cmd/lyre install datadog -real "$(command -v curl)" -proxy "http://127.0.0.1:$PORT"
 "$GO" run ./cmd/lyre install aws -real "$(command -v aws)" -proxy "http://127.0.0.1:$PORT"
 "$GO" run ./cmd/lyre install gcloud -real "$(command -v curl)" -proxy "http://127.0.0.1:$PORT"
+"$GO" build -o "$WORK/grpcdemo-real" ./cmd/lyre-grpc-client
+"$GO" run ./cmd/lyre install grpcdemo -real "$WORK/grpcdemo-real" -proxy "http://127.0.0.1:$PORT"
 
 PATH="$LYREBIRD_HOME/bin:$PATH" anthropic -fsS \
   -H 'x-api-key: lyrebird_placeholder_anthropic' \
@@ -80,8 +82,9 @@ printf '%s' "$token_json" | grep 'ya29.lyrebird.placeholder' >/dev/null
 PATH="$LYREBIRD_HOME/bin:$PATH" gcloud -fsS \
   -H 'Authorization: Bearer ya29.lyrebird.placeholder' \
   https://storage.googleapis.com/storage/v1/b >/dev/null
+PATH="$LYREBIRD_HOME/bin:$PATH" grpcdemo | grep '^pong$' >/dev/null
 
 "$GO" run ./cmd/lyre exec psql -- psql --version >/dev/null
 psql 'host=127.0.0.1 port=15432 user=lyrebird dbname=postgres sslmode=disable' -tAc 'select 1 as one' | grep '^1$' >/dev/null
 
-printf 'paths demo ok: custom header, multi-header, long connection, OAuth mint, SigV4, Route B, and Postgres wire protocol executed through Lyrebird fixtures\n'
+printf 'paths demo ok: custom header, multi-header, Upgrade long connection, OAuth mint, HTTP/2 gRPC, SigV4, Route B, and Postgres wire protocol executed through Lyrebird fixtures\n'

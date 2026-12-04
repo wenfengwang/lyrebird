@@ -19,6 +19,7 @@ This repository now includes the first Go prototype of the Lyrebird core:
 - an AWS SigV4 re-signing spike;
 - OAuth token endpoint mint/refresh placeholder handling;
 - HTTP Upgrade/WebSocket-style long connection tunneling;
+- HTTP/2 gRPC metadata injection through HTTPS `CONNECT` MITM;
 - a Route B allowlisted remote-execution runner spike with a temporary workdir and reduced environment;
 - a minimal Postgres wire-protocol fixture for database-client validation;
 - a container image shape for running the proxy away from the tool host.
@@ -84,7 +85,7 @@ make demo-paths
 
 That demo drives custom headers, multiple headers, AWS SigV4 re-signing with the real `aws` CLI, and Route B execution against fixtures.
 
-It also covers OAuth token minting for a gcloud-shaped flow, HTTP Upgrade long connections, and a real `psql` client speaking the Postgres wire protocol to a fixture server.
+It also covers OAuth token minting for a gcloud-shaped flow, HTTP Upgrade long connections, HTTP/2 gRPC metadata injection, and a real `psql` client speaking the Postgres wire protocol to a fixture server.
 
 Run the remote deployment smoke demo when Docker is available:
 

@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -225,6 +226,110 @@ func TestConnectMITMInjectsCredentials(t *testing.T) {
 	}
 }
 
+func TestConnectMITMInjectsGRPCMetadataOverHTTP2(t *testing.T) {
+	secrets := store.NewMemory()
+	secrets.PutToken("grpc_token", "grpc-real")
+
+	upstream := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.ProtoMajor != 2 {
+			t.Fatalf("upstream protocol = %s, want HTTP/2", r.Proto)
+		}
+		if r.Host != "grpc.lyrebird.test" {
+			t.Fatalf("host = %q, want grpc.lyrebird.test", r.Host)
+		}
+		if r.URL.Path != "/lyrebird.fixture.Echo/Ping" {
+			t.Fatalf("path = %q", r.URL.Path)
+		}
+		requireHeader(t, r, "Authorization", "Bearer grpc-real")
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := testGRPCPayload(body); got != "ping" {
+			t.Fatalf("grpc payload = %q, want ping", got)
+		}
+		w.Header().Set("Content-Type", "application/grpc")
+		w.Header().Set("Trailer", "Grpc-Status")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(testGRPCFrame("pong"))
+		w.Header().Set("Grpc-Status", "0")
+	}))
+	upstream.EnableHTTP2 = true
+	upstream.StartTLS()
+	defer upstream.Close()
+	upstreamURL, err := url.Parse(upstream.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	dir := t.TempDir()
+	authority, err := cert.OpenAuthority(filepath.Join(dir, "ca.pem"), filepath.Join(dir, "ca-key.pem"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	proxyServer := httptest.NewServer(&Handler{
+		Tools:     []definition.Tool{definition.MustGet("grpcdemo")},
+		Store:     secrets,
+		Audit:     audit.NewLog(),
+		CA:        authority,
+		Transport: upstream.Client().Transport,
+		Resolve: func(host string) (*url.URL, bool) {
+			return upstreamURL, true
+		},
+	})
+	defer proxyServer.Close()
+	proxyURL, err := url.Parse(proxyServer.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	caPEM, err := os.ReadFile(filepath.Join(dir, "ca.pem"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	roots := x509.NewCertPool()
+	if !roots.AppendCertsFromPEM(caPEM) {
+		t.Fatal("failed to trust generated CA")
+	}
+	client := &http.Client{Transport: &http.Transport{
+		Proxy: http.ProxyURL(proxyURL),
+		TLSClientConfig: &tls.Config{
+			MinVersion: tls.VersionTLS12,
+			RootCAs:    roots,
+			NextProtos: []string{"h2", "http/1.1"},
+		},
+		ForceAttemptHTTP2: true,
+	}}
+
+	req, err := http.NewRequest(http.MethodPost, "https://grpc.lyrebird.test/lyrebird.fixture.Echo/Ping", strings.NewReader(string(testGRPCFrame("ping"))))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/grpc")
+	req.Header.Set("TE", "trailers")
+	req.Header.Set("Authorization", "Bearer lyrebird-placeholder-grpc")
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", resp.StatusCode, body)
+	}
+	if resp.ProtoMajor != 2 {
+		t.Fatalf("client protocol = %s, want HTTP/2", resp.Proto)
+	}
+	if got := testGRPCPayload(body); got != "pong" {
+		t.Fatalf("grpc response payload = %q, want pong", got)
+	}
+	if got := resp.Trailer.Get("Grpc-Status"); got != "0" {
+		t.Fatalf("grpc-status = %q, want 0", got)
+	}
+}
+
 func TestOAuthTokenBindingMintsPlaceholderAndInjectsRealAccessToken(t *testing.T) {
 	secrets := store.NewMemory()
 	secrets.PutToken("google_access_token", "ya29.real")
@@ -430,4 +535,23 @@ func requireHeader(t *testing.T, r *http.Request, key, want string) {
 	if got := r.Header.Get(key); got != want {
 		t.Fatalf("%s = %q, want %q", key, got, want)
 	}
+}
+
+func testGRPCFrame(message string) []byte {
+	body := []byte(message)
+	frame := make([]byte, 5+len(body))
+	binary.BigEndian.PutUint32(frame[1:5], uint32(len(body)))
+	copy(frame[5:], body)
+	return frame
+}
+
+func testGRPCPayload(frame []byte) string {
+	if len(frame) < 5 || frame[0] != 0 {
+		return ""
+	}
+	size := binary.BigEndian.Uint32(frame[1:5])
+	if uint32(len(frame)-5) < size {
+		return ""
+	}
+	return string(frame[5 : 5+size])
 }

@@ -21,6 +21,7 @@ type GitHub struct {
 	DatadogApp   string
 	AWSAccessKey string
 	GoogleAccess string
+	GRPCToken    string
 	Server       *httptest.Server
 }
 
@@ -35,8 +36,11 @@ func NewGitHub(token string) *GitHub {
 		DatadogApp:   "dd-app-real-fixture",
 		AWSAccessKey: "AKIALYREBIRDFIXTURE",
 		GoogleAccess: "ya29.real.fixture",
+		GRPCToken:    "grpc-real-fixture",
 	}
-	f.Server = httptest.NewTLSServer(http.HandlerFunc(f.serve))
+	f.Server = httptest.NewUnstartedServer(http.HandlerFunc(f.serve))
+	f.Server.EnableHTTP2 = true
+	f.Server.StartTLS()
 	return f
 }
 
@@ -68,13 +72,31 @@ func (f *GitHub) CertFile() (string, error) {
 
 func (f *GitHub) Transport() http.RoundTripper {
 	pool := f.Server.Client().Transport.(*http.Transport).TLSClientConfig.RootCAs
-	return &http.Transport{
-		TLSClientConfig: &tls.Config{
-			MinVersion: tls.VersionTLS12,
-			RootCAs:    pool,
-		},
-		DialContext: (&net.Dialer{}).DialContext,
+	tlsConfig := &tls.Config{
+		MinVersion: tls.VersionTLS12,
+		RootCAs:    pool,
 	}
+	h1 := &http.Transport{
+		TLSClientConfig: tlsConfig.Clone(),
+		DialContext:     (&net.Dialer{}).DialContext,
+	}
+	h2 := &http.Transport{
+		TLSClientConfig:   tlsConfig.Clone(),
+		DialContext:       (&net.Dialer{}).DialContext,
+		ForceAttemptHTTP2: true,
+	}
+	return roundTripperFunc(func(r *http.Request) (*http.Response, error) {
+		if r.Header.Get("Upgrade") != "" {
+			return h1.RoundTrip(r)
+		}
+		return h2.RoundTrip(r)
+	})
+}
+
+type roundTripperFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripperFunc) RoundTrip(r *http.Request) (*http.Response, error) {
+	return f(r)
 }
 
 func (f *GitHub) serve(w http.ResponseWriter, r *http.Request) {
@@ -122,6 +144,8 @@ func (f *GitHub) serve(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"kind": "storage#buckets", "items": []any{}})
+	case "grpc.lyrebird.test":
+		f.serveGRPC(w, r)
 	default:
 		http.Error(w, "unexpected fixture host "+r.Host, http.StatusBadGateway)
 	}
@@ -168,4 +192,53 @@ func (f *GitHub) serveUpgrade(w http.ResponseWriter, r *http.Request) {
 	defer conn.Close()
 	_, _ = io.WriteString(conn, "HTTP/1.1 101 Switching Protocols\r\nUpgrade: lyrebird-stream\r\nConnection: Upgrade\r\n\r\n")
 	_, _ = io.WriteString(conn, "fixture-stream-ok\n")
+}
+
+func (f *GitHub) serveGRPC(w http.ResponseWriter, r *http.Request) {
+	if r.ProtoMajor != 2 {
+		http.Error(w, "gRPC fixture requires HTTP/2", http.StatusHTTPVersionNotSupported)
+		return
+	}
+	if r.Method != http.MethodPost || r.URL.Path != "/lyrebird.fixture.Echo/Ping" {
+		http.Error(w, "unexpected gRPC method", http.StatusNotFound)
+		return
+	}
+	if r.Header.Get("Authorization") != "Bearer "+f.GRPCToken {
+		http.Error(w, "bad grpc authorization", http.StatusUnauthorized)
+		return
+	}
+	if !strings.HasPrefix(r.Header.Get("Content-Type"), "application/grpc") {
+		http.Error(w, "bad grpc content type", http.StatusUnsupportedMediaType)
+		return
+	}
+	body, err := io.ReadAll(r.Body)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	if got := grpcPayload(body); got != "ping" {
+		http.Error(w, "bad grpc payload "+got, http.StatusBadRequest)
+		return
+	}
+	w.Header().Set("Content-Type", "application/grpc")
+	w.Header().Set("Trailer", "Grpc-Status")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(grpcFrame("pong"))
+	w.Header().Set("Grpc-Status", "0")
+}
+
+func grpcPayload(frame []byte) string {
+	if len(frame) < 5 || frame[0] != 0 {
+		return ""
+	}
+	size := int(frame[1])<<24 | int(frame[2])<<16 | int(frame[3])<<8 | int(frame[4])
+	if size < 0 || len(frame)-5 < size {
+		return ""
+	}
+	return string(frame[5 : 5+size])
+}
+
+func grpcFrame(message string) []byte {
+	body := []byte(message)
+	return append([]byte{0, byte(len(body) >> 24), byte(len(body) >> 16), byte(len(body) >> 8), byte(len(body))}, body...)
 }

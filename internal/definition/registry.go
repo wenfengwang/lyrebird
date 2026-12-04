@@ -108,6 +108,22 @@ func Builtins() map[string]Tool {
 				},
 			},
 		},
+		"grpcdemo": {
+			Name:  "grpcdemo",
+			Route: RouteProxy,
+			Placeholder: Placeholder{Env: map[string]string{
+				"GRPC_AUTH_TOKEN": "lyrebird-placeholder-grpc",
+			}},
+			Bindings: []Binding{
+				{
+					Host:       "grpc.lyrebird.test",
+					Kind:       BindingHeader,
+					Credential: "grpc_token",
+					HeaderName: "Authorization",
+					Template:   "Bearer {{secret}}",
+				},
+			},
+		},
 		"psql": {
 			Name:  "psql",
 			Route: RouteExec,
