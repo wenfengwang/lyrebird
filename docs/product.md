@@ -94,27 +94,61 @@ A user logs in through `lyre login <tool>`; the credential goes to the server.
 - **OAuth** gives a better experience but needs an OAuth application registered with each provider.
 - **Single sign-on**, such as AWS SSO, is the hardest.
 
-## 6. What Lyrebird does not protect against
+## 6. What the server adds: audit, revocation and rules
+
+Every request a Lyrebird tool makes passes through the server, as a proxied HTTP request (Route A) or as a whole command (Route B). That gives the server three abilities that a credential stored on the local machine cannot have. Beyond keeping the credential off the machine, they are much of Lyrebird's value.
+
+### 6.1 Audit
+
+The server records every request: which machine or agent made it, with which tool and which credential, when, which host, method and path it called (Route B: the full command line), and the response status.
+
+For example, when an agent runs `gh pr merge 123`, the record says that agent X, at a given time, used the GitHub credential to call `PUT /repos/foo/bar/pulls/123/merge`, which returned 200.
+
+With credentials on each machine, these calls are scattered across machines, and what an agent actually did is hard to reconstruct afterwards.
+
+### 6.2 Revocation in one place
+
+The credential exists only on the server. Disabling or deleting it there stops the tool on every machine at once. Nobody has to find credential files machine by machine, and no machine is missed. When something looks wrong, a credential can be disabled first and restored after the investigation.
+
+### 6.3 Rules on requests
+
+The server can decide which requests go through. For example:
+
+- an agent's GitHub credential is read-only: only `GET` requests pass;
+- a credential reaches only certain repositories;
+- requests that change something (merging a pull request, a refund, deleting a resource) wait for a person to approve them.
+
+Rules are the most valuable of the three, because they address the limit in section 7: the agent cannot read the credential, and even when prompt-injected it can act only within what the rules allow.
+
+What a rule can see depends on the route:
+
+- **Route A:** the server sees HTTP requests, so rules match host, method and path. It does not see the command the user typed.
+- **Route B:** the server runs the command, so rules can match the command line, for example "never `aws s3 rm`".
+
+Audit and revocation follow directly from the design. Rules are the most complex and remain an open question (section 9).
+
+## 7. What Lyrebird does not protect against
 
 These limits are shared by every product in section 2. Lyrebird states them plainly.
 
-- **It prevents theft, not misuse.** The agent cannot read the credential, but it can still make any request the credential allows. Requests that matter must be limited by the credential's own scope, or by rules on the server.
+- **It prevents theft, not misuse.** The agent cannot read the credential, but it can still make any request the credential allows. Requests that matter must be limited by the credential's own scope, or by rules on the server (section 6.3).
 - **Echoed values return.** If a service copies a request header into its response, the real value reaches the local machine. Only services that do not do this should be bound.
 - **Anything outside Lyrebird is outside Lyrebird.** A tool logged in directly, without Lyrebird, keeps its credential on the machine as before.
 
-Because every request passes through the server, the server can do what a local credential store cannot: record every request, revoke a credential at once, and apply rules to requests. That record and that control are much of Lyrebird's value, beyond keeping the credential off the machine.
-
-## 7. Relationship to Paddock
+## 8. Relationship to Paddock
 
 Paddock is an agent platform whose agents run in sandboxes. Paddock keeps secrets out of its sandboxes by binding each secret to hosts and having the sandbox provider add it to requests (Route A, on the sandbox platform). That does not cover tools logged in inside the sandbox, or tools such as `aws` and `gcloud`.
 
 Lyrebird is a separate product, usable by any agent platform or person. Paddock needs nothing special for it: Lyrebird is installed in a sandbox like any other tool, by the template's setup.
 
-## 8. Open questions
+## 9. Open questions
 
 1. The first set of supported tools.
 2. Whether Route B, Route A with re-signing, or both serve `aws`.
 3. Login methods in the first version: API keys only, or OAuth too.
-4. Rules on requests (for example read-only, or human approval for changes): whether, when and how.
-5. The language and storage of the server and client.
-6. The license.
+4. Rules on requests (section 6.3): whether they are in the first version, and when.
+   - How rules are written, given that Route A sees only host, method and path, and Route B sees the command line.
+   - How an approval reaches a person, and how the waiting tool behaves while it waits (block, time out, fail).
+5. What the audit log records exactly (for example request and response bodies or not), and how long it is kept.
+6. The language and storage of the server and client.
+7. The license.
