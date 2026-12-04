@@ -1,0 +1,371 @@
+package proxy
+
+import (
+	"bufio"
+	"crypto/tls"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+
+	"github.com/wenfengwang/lyrebird/internal/audit"
+	"github.com/wenfengwang/lyrebird/internal/cert"
+	"github.com/wenfengwang/lyrebird/internal/definition"
+	"github.com/wenfengwang/lyrebird/internal/store"
+)
+
+type CredentialStore interface {
+	Token(name string) (string, error)
+	AWS(name string) (store.AWSCredential, error)
+}
+
+type TargetResolver func(host string) (*url.URL, bool)
+
+type Handler struct {
+	Tools     []definition.Tool
+	Store     CredentialStore
+	Audit     *audit.Log
+	Transport http.RoundTripper
+	Resolve   TargetResolver
+	CA        *cert.Authority
+}
+
+func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodConnect {
+		h.serveConnect(w, r)
+		return
+	}
+	if strings.HasPrefix(r.URL.Path, "/_lyrebird/") {
+		h.serveManagement(w, r)
+		return
+	}
+	tool, bindings, host := h.match(r)
+	if len(bindings) == 0 {
+		http.Error(w, "lyrebird: no binding for host", http.StatusForbidden)
+		h.record(audit.Event{
+			Route:    string(definition.RouteProxy),
+			Method:   r.Method,
+			Host:     host,
+			Path:     pathForAudit(r),
+			Decision: "deny",
+			Error:    "no binding for host",
+		})
+		return
+	}
+
+	out, err := cloneProxyRequest(r, host, h.Resolve)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		h.record(audit.Event{
+			Tool:     tool.Name,
+			Route:    string(definition.RouteProxy),
+			Method:   r.Method,
+			Host:     host,
+			Path:     pathForAudit(r),
+			Decision: "deny",
+			Error:    err.Error(),
+		})
+		return
+	}
+
+	for _, binding := range bindings {
+		if err := h.applyBinding(out, binding); err != nil {
+			http.Error(w, err.Error(), http.StatusBadGateway)
+			h.record(audit.Event{
+				Tool:     tool.Name,
+				Route:    string(definition.RouteProxy),
+				Method:   r.Method,
+				Host:     host,
+				Path:     pathForAudit(r),
+				Decision: "deny",
+				Error:    err.Error(),
+			})
+			return
+		}
+	}
+
+	transport := h.Transport
+	if transport == nil {
+		transport = http.DefaultTransport
+	}
+	resp, err := transport.RoundTrip(out)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadGateway)
+		h.record(audit.Event{
+			Tool:     tool.Name,
+			Route:    string(definition.RouteProxy),
+			Method:   r.Method,
+			Host:     host,
+			Path:     pathForAudit(r),
+			Decision: "error",
+			Error:    err.Error(),
+		})
+		return
+	}
+	defer resp.Body.Close()
+
+	copyHeader(w.Header(), resp.Header)
+	w.WriteHeader(resp.StatusCode)
+	_, _ = io.Copy(w, resp.Body)
+	h.record(audit.Event{
+		Tool:       tool.Name,
+		Route:      string(definition.RouteProxy),
+		Method:     r.Method,
+		Host:       host,
+		Path:       pathForAudit(r),
+		StatusCode: resp.StatusCode,
+		Decision:   "allow",
+	})
+}
+
+func (h *Handler) serveManagement(w http.ResponseWriter, r *http.Request) {
+	switch r.URL.Path {
+	case "/_lyrebird/health":
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"ok":true}`+"\n")
+	case "/_lyrebird/audit":
+		w.Header().Set("Content-Type", "application/json")
+		enc := json.NewEncoder(w)
+		enc.SetIndent("", "  ")
+		if h.Audit == nil {
+			_ = enc.Encode([]audit.Event{})
+			return
+		}
+		_ = enc.Encode(h.Audit.Events())
+	default:
+		http.NotFound(w, r)
+	}
+}
+
+func (h *Handler) serveConnect(w http.ResponseWriter, r *http.Request) {
+	if h.CA == nil {
+		http.Error(w, "lyrebird: CONNECT requires a certificate authority", http.StatusNotImplemented)
+		return
+	}
+	host := connectHost(r.Host)
+	if _, bindings, _ := h.match(&http.Request{Host: host}); len(bindings) == 0 {
+		http.Error(w, "lyrebird: no binding for CONNECT host", http.StatusForbidden)
+		h.record(audit.Event{
+			Route:    string(definition.RouteProxy),
+			Method:   r.Method,
+			Host:     host,
+			Decision: "deny",
+			Error:    "no binding for CONNECT host",
+		})
+		return
+	}
+
+	hijacker, ok := w.(http.Hijacker)
+	if !ok {
+		http.Error(w, "lyrebird: response writer cannot hijack", http.StatusInternalServerError)
+		return
+	}
+	rawConn, _, err := hijacker.Hijack()
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	_, _ = io.WriteString(rawConn, "HTTP/1.1 200 Connection Established\r\n\r\n")
+	go h.serveMITM(rawConn, host)
+}
+
+func (h *Handler) serveMITM(rawConn net.Conn, host string) {
+	defer rawConn.Close()
+	tlsConn := tls.Server(rawConn, &tls.Config{
+		MinVersion: tls.VersionTLS12,
+		GetCertificate: func(*tls.ClientHelloInfo) (*tls.Certificate, error) {
+			return h.CA.CertificateForHost(host)
+		},
+	})
+	if err := tlsConn.Handshake(); err != nil {
+		h.record(audit.Event{
+			Route:    string(definition.RouteProxy),
+			Host:     host,
+			Decision: "error",
+			Error:    err.Error(),
+		})
+		return
+	}
+	reader := bufio.NewReader(tlsConn)
+	for {
+		req, err := http.ReadRequest(reader)
+		if err != nil {
+			return
+		}
+		req.URL.Scheme = "https"
+		req.URL.Host = host
+		req.Host = host
+		req.RequestURI = req.URL.RequestURI()
+		req.RemoteAddr = rawConn.RemoteAddr().String()
+		state := tlsConn.ConnectionState()
+		req.TLS = &state
+
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		resp := rec.Result()
+		_ = resp.Write(tlsConn)
+		_ = resp.Body.Close()
+		if shouldClose(req, resp) {
+			return
+		}
+	}
+}
+
+func (h *Handler) applyBinding(r *http.Request, binding definition.Binding) error {
+	switch binding.Kind {
+	case definition.BindingHeader:
+		secret, err := h.Store.Token(binding.Credential)
+		if err != nil {
+			return fmt.Errorf("header binding %s: %w", binding.Credential, err)
+		}
+		r.Header.Set(binding.HeaderName, renderSecret(binding.Template, secret))
+	case definition.BindingBasic:
+		secret, err := h.Store.Token(binding.Credential)
+		if err != nil {
+			return fmt.Errorf("basic binding %s: %w", binding.Credential, err)
+		}
+		username := renderSecret(binding.BasicUsername, secret)
+		password := renderSecret(binding.BasicPassword, secret)
+		r.SetBasicAuth(username, password)
+	case definition.BindingAWSSigV4:
+		secret, err := h.Store.AWS(binding.Credential)
+		if err != nil {
+			return fmt.Errorf("aws binding %s: %w", binding.Credential, err)
+		}
+		return SignAWSV4(r, secret, binding.AWSRegion, binding.AWSService)
+	default:
+		return fmt.Errorf("unsupported binding kind %q", binding.Kind)
+	}
+	return nil
+}
+
+func (h *Handler) match(r *http.Request) (definition.Tool, []definition.Binding, string) {
+	host := hostFor(r)
+	for _, tool := range h.Tools {
+		var bindings []definition.Binding
+		for _, binding := range tool.Bindings {
+			if hostMatches(binding.Host, host) {
+				bindings = append(bindings, binding)
+			}
+		}
+		if len(bindings) > 0 {
+			return tool, bindings, host
+		}
+	}
+	return definition.Tool{}, nil, host
+}
+
+func cloneProxyRequest(r *http.Request, logicalHost string, resolve TargetResolver) (*http.Request, error) {
+	out := r.Clone(r.Context())
+	out.RequestURI = ""
+	out.Header = r.Header.Clone()
+
+	if out.URL.Scheme == "" {
+		if r.TLS != nil {
+			out.URL.Scheme = "https"
+		} else {
+			out.URL.Scheme = "http"
+		}
+	}
+	if out.URL.Host == "" {
+		out.URL.Host = logicalHost
+	}
+	out.Host = logicalHost
+
+	if resolve != nil {
+		target, ok := resolve(logicalHost)
+		if ok {
+			out.URL.Scheme = target.Scheme
+			out.URL.Host = target.Host
+			out.URL.User = nil
+		}
+	}
+
+	if out.URL.Scheme == "" || out.URL.Host == "" {
+		return nil, errors.New("lyrebird: request is missing target host")
+	}
+	return out, nil
+}
+
+func hostFor(r *http.Request) string {
+	host := ""
+	if r.URL != nil {
+		host = r.URL.Host
+	}
+	if host == "" {
+		host = r.Host
+	}
+	if strings.Contains(host, "@") {
+		if u, err := url.Parse("//" + host); err == nil {
+			host = u.Host
+		}
+	}
+	if h := r.Header.Get("Host"); h != "" && r.URL.Host == "" {
+		host = h
+	}
+	if strings.Contains(host, ":") {
+		if u, err := url.Parse("//" + host); err == nil {
+			return u.Hostname()
+		}
+	}
+	return host
+}
+
+func connectHost(value string) string {
+	if strings.Contains(value, ":") {
+		if u, err := url.Parse("//" + value); err == nil {
+			return u.Hostname()
+		}
+	}
+	return value
+}
+
+func shouldClose(req *http.Request, resp *http.Response) bool {
+	return req.Close || resp.Close || strings.EqualFold(req.Header.Get("Connection"), "close")
+}
+
+func pathForAudit(r *http.Request) string {
+	if r.URL == nil {
+		return ""
+	}
+	if r.URL.RawQuery == "" {
+		return r.URL.EscapedPath()
+	}
+	return r.URL.EscapedPath() + "?" + r.URL.RawQuery
+}
+
+func hostMatches(pattern, host string) bool {
+	if pattern == host {
+		return true
+	}
+	if strings.HasPrefix(pattern, "*.") {
+		return strings.HasSuffix(host, strings.TrimPrefix(pattern, "*"))
+	}
+	return false
+}
+
+func renderSecret(template, secret string) string {
+	if template == "" {
+		return secret
+	}
+	return strings.ReplaceAll(template, "{{secret}}", secret)
+}
+
+func copyHeader(dst, src http.Header) {
+	for key, values := range src {
+		for _, value := range values {
+			dst.Add(key, value)
+		}
+	}
+}
+
+func (h *Handler) record(event audit.Event) {
+	if h.Audit != nil {
+		h.Audit.Record(event)
+	}
+}
