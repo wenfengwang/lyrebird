@@ -38,6 +38,7 @@ Lyrebird is an open-source package manager and proxy for command-line tools, bui
 - `lyre install aws` installs a local `aws`. It takes the same commands and flags, prints the same output and returns the same exit codes as the official one. People and agents use it exactly as they would the official tool.
 - Logging in happens against the Lyrebird server, and the credential is stored there. The local machine never holds it.
 - Lyrebird maintains, in one place, what each supported tool needs: how it is installed, how it logs in, and how its requests are authenticated. Supporting a new tool means adding its definition, not building a new integration.
+- Some popular services have no official CLI, or only one for building apps on them (Slack's CLI, for example, builds Slack apps and does not cover everyday use of Slack). For these, Lyrebird writes its own **first-party CLI** over the service's API. It is installed and logged in the same way, and its credential also stays on the server.
 
 The name comes from the lyrebird, an Australian bird that imitates any sound it hears, camera shutters and chainsaws included, so closely that the copy cannot be told from the original. The local `aws` is such a copy: it behaves exactly like the real one, and the real keys are elsewhere.
 
@@ -56,6 +57,7 @@ The name comes from the lyrebird, an Australian bird that imitates any sound it 
 - **The client, `lyre`.** It installs a pinned version of each tool and wraps it. It is used only to install, log in and manage; day to day, users type `aws` or `stripe`.
 - **The server.** It stores credentials, runs the proxy or the remote execution described below, and keeps the request log.
 - **The tool definitions.** One per supported tool: how to install it, which hosts it calls, where its credential goes in a request, how it logs in, and which of the two routes below it uses.
+- **The first-party CLIs.** Lyrebird's own CLIs for services without an adequate official one. They are written and kept up to date with AI; what stays costly is real test accounts for every service and the providers' OAuth review processes.
 
 ### 5.2 Two routes, chosen per tool
 
@@ -143,7 +145,10 @@ Lyrebird is a separate product, usable by any agent platform or person. Paddock 
 
 ## 9. Open questions
 
-1. The first set of supported tools.
+1. The first set of supported tools, and the first first-party CLIs. The research gives candidates:
+   - `research/cli-survey.md`: about 55 credentialed CLIs, how each authenticates, and a first set for Route A (gh with git over HTTPS, stripe, vercel, supabase, wrangler).
+   - `research/homebrew-and-first-party.md`: the 143 credentialed CLIs with at least 10,000 Homebrew installs a year, and first-party candidates (wave 1: Slack, Microsoft 365, Linear, Zendesk, ClickUp, Mailchimp).
+   - AI coding agents (codex, claude-code, opencode, gemini-cli) are now the largest group of credentialed CLIs on Homebrew; most log in with OAuth and refresh tokens, so the server must mint their tokens.
 2. Whether Route B, Route A with re-signing, or both serve `aws`.
 3. Login methods in the first version: API keys only, or OAuth too.
 4. Rules on requests (section 6.3): whether they are in the first version, and when.
