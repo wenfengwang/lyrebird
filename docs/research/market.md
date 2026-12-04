@@ -175,3 +175,21 @@ Scanning data points the same way: GitGuardian counted 28.65M new hardcoded secr
 **What changes.** The optimistic row in section 2 now reads about 100,000 organizations at about $50k, about $5B a year. That still assumes agents across every department and a price above anything a large-customer-count vendor charges today, but it stays within the analyst range for non-human identity and below Gartner's securing-AI forecasts. Lyrebird's optimistic reach of $300M+ is unchanged: at $5B it means about 6% of the market, less than CyberArk's share of PAM. The pessimistic and median rows are unchanged.
 
 **What to watch.** Whether Infisical, an open-source competitor with an agent proxy and per-request pricing, turns Agent Vault into a paid product at scale; whether Gartner or IDC publish a separate forecast for agent identity; and whether the remaining independent startups (Keycard, Aembit, Arcade, Composio, Clutch) disclose revenue or are bought.
+
+## 7. What Lyrebird could sell for as the leading open-source project
+
+This section assumes the direction holds (the median scenario or better) and that Lyrebird becomes the most-used open-source project in the category. Being the leading open-source project brings adoption and a de facto standard; it does not bring revenue by itself. The price depends mainly on when a sale happens and how much revenue exists by then.
+
+| Stage | Situation | Likely price | Basis |
+|---|---|---|---|
+| Early | 2–3 years in; the open-source standard in agent platforms and among developers; revenue $2–10M a year | $100–500M | Bought for distribution, the standard and the team. Comparable sales in section 5.2: Natoma $128M, Entro ~$123M, Permiso ~$200M, Astrix ~$400M |
+| Middle | Revenue $30–50M a year, growing fast | $0.6–1.5B | About 20–30 times revenue. Comparable sales: SGNL ~$740M, Oasis ~$1B |
+| Category leader | Revenue $100M+ a year | $1.5–3B, more over a longer horizon | About 15–25 times revenue; CyberArk sold for about 15 times. In a ~$2B market, a 10–20% share is $200–400M of revenue, which at these multiples is $3–8B. HashiCorp, the open-source infrastructure standard of its era, sold to IBM for $6.4B |
+
+**Who would buy.** Identity and security platforms that bought in this space over the last year (Palo Alto Networks, CrowdStrike, Cisco, Okta, SailPoint, Cyera), credential vendors such as 1Password, and platforms where agents run (Cloudflare, Vercel, GitHub and Microsoft, sandbox providers).
+
+**What moves the price up.** Agent platforms adopting Lyrebird as their default credential layer; approved OAuth applications with many providers; enterprise customers paying for the governance layer.
+
+**What moves it down.** Service providers issuing scoped agent tokens natively; a large vendor shipping an equivalent built-in feature before Lyrebird has revenue.
+
+These prices are estimates from the comparable sales and multiples above, not from offers or valuations of Lyrebird.
